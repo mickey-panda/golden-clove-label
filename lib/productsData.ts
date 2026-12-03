@@ -555,7 +555,7 @@ export const PRODUCT_PRESETS: ProductPreset[] = [
 
     netWt: "100 g",
 
-    mrp: "25/-",
+    mrp: "40/-",
 
     barcode: "87291911103",
 
@@ -571,7 +571,7 @@ export const PRODUCT_PRESETS: ProductPreset[] = [
 
     netWt: "250 g",
 
-    mrp: "50/-",
+    mrp: "70/-",
 
     barcode: "563293619167",
 
