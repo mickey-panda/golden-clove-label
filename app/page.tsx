@@ -1,5 +1,6 @@
 "use client";
 import { useState, useEffect } from "react";
+import Link from "next/link";
 import JsBarcode from "jsbarcode";
 import LabelPreview from "@/components/LabelPreview";
 import { generateLabelPdf } from "../lib/pdf";
@@ -111,6 +112,7 @@ export default function Home() {
         <div>
           <h1 className="text-xl font-bold tracking-tight text-gray-900">Golden Clove Engine</h1>
           <p className="text-xs text-gray-400 mt-0.5">Automated SKU label rendering deck</p>
+          <Link href="/instructions" className="inline-block mt-2 text-xs font-semibold text-blue-600 hover:text-blue-800">Instruction Sheets →</Link>
         </div>
 
         {/* 1. Automated Preset Selection Dropdown */}

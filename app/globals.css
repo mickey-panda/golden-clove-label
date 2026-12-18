@@ -1,5 +1,11 @@
 @import "tailwindcss";
 
+@font-face {
+  font-family: "NotoDevanagari";
+  src: url("/fonts/NotoSansDevanagari-Regular.ttf") format("truetype");
+  font-display: block;
+}
+
 :root {
   --background: #ffffff;
   --foreground: #171717;
