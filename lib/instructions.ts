@@ -1,3 +1,5 @@
+import { PRODUCT_PRESETS } from "./productsData";
+
 // "hindi" uses the bundled Devanagari font (public/fonts), since the built-in PDF fonts cannot draw it.
 export type FontStyle = "bold" | "normal" | "italic" | "hindi";
 
@@ -61,3 +63,49 @@ export const INSTRUCTION_TEMPLATES: InstructionTemplate[] = [
     ],
   },
 ];
+
+// Full-page product label: Name, Ingredients, the instruction steps, then Use By and MRP.
+export interface ProductLabelFields {
+  name: string;
+  ingredients: string[];
+  useBy: string;
+  mrp: string;
+}
+
+export interface ProductLabelTemplate {
+  id: string;
+  name: string;
+  fileName: string;
+  // productsData preset that seeds the editable fields.
+  presetId: string;
+  // INSTRUCTION_TEMPLATES entry printed in the instruction section.
+  instructionId: string;
+}
+
+export const PRODUCT_LABEL_TEMPLATES: ProductLabelTemplate[] = [
+  {
+    id: "multigrain-label",
+    name: "Multigrain",
+    fileName: "multigrain_label",
+    presetId: "multigrain-flour-1kg",
+    instructionId: "soft-multigrain-rotis",
+  },
+  {
+    id: "multigrain-soya-label",
+    name: "Multigrain with Soyabean",
+    fileName: "multigrain_with_soyabean_label",
+    presetId: "multigrain-flour-with-soya-1kg",
+    instructionId: "soft-multigrain-rotis",
+  },
+];
+
+export function productLabelDefaults(template: ProductLabelTemplate): ProductLabelFields {
+  const preset = PRODUCT_PRESETS.find((p) => p.id === template.presetId);
+  if (!preset) throw new Error(`Unknown product preset: ${template.presetId}`);
+  return {
+    name: preset.displayName,
+    ingredients: [...preset.ingredients],
+    useBy: "",
+    mrp: preset.mrp,
+  };
+}

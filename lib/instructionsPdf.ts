@@ -1,6 +1,6 @@
 import { jsPDF } from "jspdf";
 import { PAGE } from "./layout";
-import type { FontStyle, InstructionRun, InstructionTemplate } from "./instructions";
+import type { FontStyle, InstructionRun, InstructionTemplate, ProductLabelFields } from "./instructions";
 
 export interface PlacedText {
   text: string;
@@ -97,13 +97,18 @@ function flowRuns(
 
 // Lays out the title and steps for one half of the sheet. Returns the baselines
 // (in inches, measured from the top of the half) and the bottom of the content.
-function layoutAtScale(measure: Measure, template: InstructionTemplate, scale: number) {
-  const out: PlacedText[] = [];
+function layoutSteps(
+  measure: Measure,
+  template: InstructionTemplate,
+  scale: number,
+  startY: number,
+  out: PlacedText[]
+): number {
   const titleSize = BASE_SIZE.title * scale;
   const leadSize = BASE_SIZE.lead * scale;
   const textSize = BASE_SIZE.text * scale;
 
-  let y = MARGIN + titleSize * PT;
+  let y = startY + titleSize * PT;
   y = flowRuns(measure, [{ text: template.title, style: "bold" }], titleSize, y, out);
   y += 0.06 * scale;
 
@@ -120,36 +125,40 @@ function layoutAtScale(measure: Measure, template: InstructionTemplate, scale: n
     y = flowRuns(measure, hindiRuns, textSize, y + textSize * PT * 0.3, out);
   });
 
-  const bottom = y - textSize * PT * 1.25 + textSize * PT * 0.25;
-  return { lines: out, bottom };
+  return y - textSize * PT * 1.25 + textSize * PT * 0.25;
 }
 
-function fitLayout(measure: Measure, template: InstructionTemplate) {
-  let fallback = layoutAtScale(measure, template, SCALES[SCALES.length - 1]);
+// Tries scales from largest to smallest and keeps the first whose bottom is above `limit`.
+// If none fits, the smallest scale is kept.
+function fitSteps(measure: Measure, template: InstructionTemplate, startY: number, limit: number) {
+  let out: PlacedText[] = [];
   let scale = SCALES[SCALES.length - 1];
 
   for (const candidate of SCALES) {
-    const result = layoutAtScale(measure, template, candidate);
-    if (result.bottom <= HALF_H - MARGIN) {
-      fallback = result;
-      scale = candidate;
-      break;
-    }
+    out = [];
+    const bottom = layoutSteps(measure, template, candidate, startY, out);
+    scale = candidate;
+    if (bottom <= limit) break;
   }
 
-  return { lines: fallback.lines, scale };
+  return { lines: out, scale };
 }
 
 export async function layoutInstructions(template: InstructionTemplate) {
-  return fitLayout(await createMeasure(), template);
+  return fitSteps(await createMeasure(), template, MARGIN, HALF_H - MARGIN);
 }
 
-// Words sharing a baseline form one line.
+// Words sharing a baseline form one line. A wide horizontal gap starts a new row,
+// so separately placed items (for example a right-aligned MRP) keep their x position.
+const ROW_GAP_BREAK = 0.25;
+
 export function groupByBaseline(words: PlacedText[]): PlacedText[][] {
   const rows: PlacedText[][] = [];
   words.forEach((word) => {
     const row = rows[rows.length - 1];
-    if (row && row[0].y === word.y) row.push(word);
+    const prev = row?.[row.length - 1];
+    const sameLine = prev && prev.y === word.y && word.x - (prev.x + prev.width) < ROW_GAP_BREAK;
+    if (sameLine) row.push(word);
     else rows.push([word]);
   });
   return rows;
@@ -190,35 +199,30 @@ function rasterizeHindiRow(row: PlacedText[], rotated: boolean) {
   };
 }
 
+// Draws placed text onto the page. Rotated lines are mirrored about the page centre (180°).
+function drawLines(doc: jsPDF, lines: PlacedText[], rotated: boolean) {
+  lines
+    .filter((line) => line.style !== "hindi")
+    .forEach((line) => {
+      doc.setFont("helvetica", line.style);
+      doc.setFontSize(line.size);
+      if (rotated) doc.text(line.text, PAGE.w - line.x, PAGE.h - line.y, { angle: 180 });
+      else doc.text(line.text, line.x, line.y);
+    });
+
+  groupByBaseline(lines.filter((line) => line.style === "hindi")).forEach((row) => {
+    const img = rasterizeHindiRow(row, rotated);
+    doc.addImage(img.dataUrl, "PNG", img.x, img.y, img.w, img.h);
+  });
+}
+
 // The top half is drawn normally. The bottom half is the same content rotated 180°
 // about the page centre, so cutting along the middle gives two readable packs.
 export async function generateInstructionPdf(template: InstructionTemplate) {
-  const measure = await createMeasure();
+  const { lines } = fitSteps(await createMeasure(), template, MARGIN, HALF_H - MARGIN);
   const doc = createDoc();
-  const { lines } = fitLayout(measure, template);
-
-  const english = lines.filter((line) => line.style !== "hindi");
-  const hindiRows = groupByBaseline(lines.filter((line) => line.style === "hindi"));
-
-  english.forEach((line) => {
-    doc.setFont("helvetica", line.style);
-    doc.setFontSize(line.size);
-    doc.text(line.text, line.x, line.y);
-  });
-  hindiRows.forEach((row) => {
-    const img = rasterizeHindiRow(row, false);
-    doc.addImage(img.dataUrl, "PNG", img.x, img.y, img.w, img.h);
-  });
-
-  english.forEach((line) => {
-    doc.setFont("helvetica", line.style);
-    doc.setFontSize(line.size);
-    doc.text(line.text, PAGE.w - line.x, PAGE.h - line.y, { angle: 180 });
-  });
-  hindiRows.forEach((row) => {
-    const img = rasterizeHindiRow(row, true);
-    doc.addImage(img.dataUrl, "PNG", img.x, img.y, img.w, img.h);
-  });
+  drawLines(doc, lines, false);
+  drawLines(doc, lines, true);
 
   // Dashed cut line across the middle of the page, drawn in inches.
   doc.setDrawColor(120);
@@ -229,3 +233,72 @@ export async function generateInstructionPdf(template: InstructionTemplate) {
 
   return doc;
 }
+
+const LABEL_SIZE = { name: 16, label: 9, footer: 11 };
+const LABEL_GAP = 0.1;
+const BLANK_USE_BY = "____________";
+
+// Full-page label. Name and ingredients sit at the top, the instruction steps fill the
+// middle, and Use By / MRP sit on the bottom line. Used for both the preview and the PDF.
+export async function layoutProductLabel(
+  fields: ProductLabelFields,
+  instructions: InstructionTemplate
+): Promise<PlacedText[]> {
+  const measure = await createMeasure();
+  const out: PlacedText[] = [];
+
+  let y = flowRuns(measure, [{ text: fields.name, style: "bold" }], LABEL_SIZE.name, MARGIN + LABEL_SIZE.name * PT, out);
+  y = flowRuns(
+    measure,
+    [
+      { text: "Ingredients:", style: "bold" },
+      { text: fields.ingredients.join(", "), style: "normal" },
+    ],
+    LABEL_SIZE.label,
+    y,
+    out
+  );
+
+  const footerY = PAGE.h - MARGIN;
+  const footerTop = footerY - LABEL_SIZE.footer * PT * 0.75;
+  const steps = fitSteps(measure, instructions, y + LABEL_GAP, footerTop - LABEL_GAP);
+  out.push(...steps.lines);
+
+  const size = LABEL_SIZE.footer;
+  const space = measure(" ", "normal", size);
+  const useByValue = fields.useBy.trim() || BLANK_USE_BY;
+  const useByLabelWidth = measure("Use By:", "bold", size);
+  out.push({ text: "Use By:", x: MARGIN, y: footerY, width: useByLabelWidth, size, style: "bold" });
+  out.push({
+    text: useByValue,
+    x: MARGIN + useByLabelWidth + space,
+    y: footerY,
+    width: measure(useByValue, "normal", size),
+    size,
+    style: "normal",
+  });
+
+  const mrpValue = fields.mrp.trim();
+  const mrpLabelWidth = measure("MRP:", "bold", size);
+  const mrpValueWidth = measure(mrpValue, "normal", size);
+  const mrpX = PAGE.w - MARGIN - (mrpLabelWidth + space + mrpValueWidth);
+  out.push({ text: "MRP:", x: mrpX, y: footerY, width: mrpLabelWidth, size, style: "bold" });
+  out.push({
+    text: mrpValue,
+    x: mrpX + mrpLabelWidth + space,
+    y: footerY,
+    width: mrpValueWidth,
+    size,
+    style: "normal",
+  });
+
+  return out;
+}
+
+export async function generateProductLabelPdf(fields: ProductLabelFields, instructions: InstructionTemplate) {
+  const lines = await layoutProductLabel(fields, instructions);
+  const doc = createDoc();
+  drawLines(doc, lines, false);
+  return doc;
+}
+

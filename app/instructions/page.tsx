@@ -2,8 +2,15 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import type { jsPDF } from "jspdf";
-import { INSTRUCTION_TEMPLATES } from "../../lib/instructions";
-import { generateInstructionPdf, groupByBaseline, layoutInstructions, PlacedText } from "../../lib/instructionsPdf";
+import { INSTRUCTION_TEMPLATES, PRODUCT_LABEL_TEMPLATES, ProductLabelFields, productLabelDefaults } from "../../lib/instructions";
+import {
+  generateInstructionPdf,
+  generateProductLabelPdf,
+  groupByBaseline,
+  layoutInstructions,
+  layoutProductLabel,
+  PlacedText,
+} from "../../lib/instructionsPdf";
 
 const PT = 1 / 72;
 
@@ -12,7 +19,7 @@ function InstructionLines({ lines }: { lines: PlacedText[] }) {
     <>
       {groupByBaseline(lines).map((row) => (
         <div
-          key={row[0].y}
+          key={`${row[0].y}-${row[0].x}`}
           className="absolute whitespace-pre text-black leading-none"
           style={{
             left: `${row[0].x}in`,
@@ -42,34 +49,63 @@ function InstructionLines({ lines }: { lines: PlacedText[] }) {
 
 export default function InstructionsPage() {
   const [selectedId, setSelectedId] = useState<string>(INSTRUCTION_TEMPLATES[0].id);
+  const [fields, setFields] = useState<ProductLabelFields>(() => productLabelDefaults(PRODUCT_LABEL_TEMPLATES[0]));
   const [pdfDoc, setPdfDoc] = useState<jsPDF | null>(null);
   const [lines, setLines] = useState<PlacedText[]>([]);
+  const [ingredientInput, setIngredientInput] = useState("");
 
-  const template = INSTRUCTION_TEMPLATES.find((t) => t.id === selectedId) ?? INSTRUCTION_TEMPLATES[0];
+  // A selection is either a half-page instruction sheet or a full-page product label.
+  const label = PRODUCT_LABEL_TEMPLATES.find((t) => t.id === selectedId);
+  const labelSteps = label ? INSTRUCTION_TEMPLATES.find((t) => t.id === label.instructionId) : undefined;
+  const sheet = INSTRUCTION_TEMPLATES.find((t) => t.id === selectedId) ?? INSTRUCTION_TEMPLATES[0];
+  const isLabel = Boolean(label && labelSteps);
+  const fileName = isLabel && label ? label.fileName : sheet.fileName;
 
   useEffect(() => {
     let cancelled = false;
-    layoutInstructions(template).then((result) => {
-      if (!cancelled) setLines(result.lines);
+    const pending =
+      isLabel && labelSteps
+        ? layoutProductLabel(fields, labelSteps)
+        : layoutInstructions(sheet).then((result) => result.lines);
+    pending.then((result) => {
+      if (!cancelled) setLines(result);
     });
     return () => {
       cancelled = true;
     };
-  }, [template]);
+  }, [isLabel, labelSteps, sheet, fields]);
 
   const handleTemplateSelect = (id: string) => {
     setSelectedId(id);
     setPdfDoc(null);
+    const next = PRODUCT_LABEL_TEMPLATES.find((t) => t.id === id);
+    if (next) setFields(productLabelDefaults(next));
+  };
+
+  const updateFields = (patch: Partial<ProductLabelFields>) => {
+    setFields((f) => ({ ...f, ...patch }));
+    setPdfDoc(null);
+  };
+
+  const addIngredient = () => {
+    if (!ingredientInput.trim()) return;
+    updateFields({ ingredients: [...fields.ingredients, ingredientInput.trim()] });
+    setIngredientInput("");
   };
 
   const handleGenerate = async () => {
-    setPdfDoc(await generateInstructionPdf(template));
+    if (isLabel && labelSteps) {
+      setPdfDoc(await generateProductLabelPdf(fields, labelSteps));
+    } else {
+      setPdfDoc(await generateInstructionPdf(sheet));
+    }
   };
 
   const handleSave = () => {
     if (!pdfDoc) return;
-    pdfDoc.save(`${template.fileName}.pdf`);
+    pdfDoc.save(`${fileName}.pdf`);
   };
+
 
   const handlePrint = () => {
     if (!pdfDoc) return;
@@ -88,24 +124,98 @@ export default function InstructionsPage() {
       <div className="w-full lg:w-[380px] bg-white rounded-xl shadow-md border border-gray-200 p-6 space-y-4 self-start">
         <div>
           <Link href="/" className="text-xs font-semibold text-blue-600 hover:text-blue-800">← Back to labels</Link>
-          <h1 className="text-xl font-bold tracking-tight text-gray-900 mt-1">Instruction Sheets</h1>
-          <p className="text-xs text-gray-400 mt-0.5">4 × 6 in sheet, top half and upside-down bottom half for two packs</p>
+          <h1 className="text-xl font-bold tracking-tight text-gray-900 mt-1">Instruction Sheets & Labels</h1>
+          <p className="text-xs text-gray-400 mt-0.5">4 × 6 in PDFs for thermal printers</p>
         </div>
 
         <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-3">
-          <label className="block text-xs font-bold text-emerald-800 uppercase mb-1">Select Instruction Sheet</label>
+          <label className="block text-xs font-bold text-emerald-800 uppercase mb-1">Select Template</label>
           <select
             value={selectedId}
             onChange={(e) => handleTemplateSelect(e.target.value)}
             className="w-full bg-white border border-emerald-300 text-gray-900 rounded-md px-2.5 py-1.5 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500"
           >
-            {INSTRUCTION_TEMPLATES.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
+            <optgroup label="Instruction sheets (two packs)">
+              {INSTRUCTION_TEMPLATES.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="Product labels (full page)">
+              {PRODUCT_LABEL_TEMPLATES.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </optgroup>
           </select>
         </div>
+
+        {isLabel && (
+          <div className="space-y-3 border border-gray-200 rounded-lg p-3">
+            <div>
+              <label className="block text-xs font-bold text-gray-600 uppercase mb-1">Name</label>
+              <input
+                value={fields.name}
+                onChange={(e) => updateFields({ name: e.target.value })}
+                className="w-full border border-gray-300 rounded-md px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-gray-600 uppercase mb-1">Ingredients</label>
+              <div className="flex flex-wrap gap-1.5 mb-2">
+                {fields.ingredients.map((item, i) => (
+                  <span key={`${item}-${i}`} className="inline-flex items-center gap-1 bg-gray-100 border border-gray-300 rounded-full px-2.5 py-0.5 text-xs">
+                    {item}
+                    <button
+                      type="button"
+                      aria-label={`Remove ${item}`}
+                      onClick={() => updateFields({ ingredients: fields.ingredients.filter((_, j) => j !== i) })}
+                      className="text-gray-500 hover:text-red-600"
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+              <div className="flex gap-2">
+                <input
+                  value={ingredientInput}
+                  onChange={(e) => setIngredientInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      addIngredient();
+                    }
+                  }}
+                  placeholder="Add ingredient"
+                  className="flex-1 border border-gray-300 rounded-md px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+                <button type="button" onClick={addIngredient} className="bg-gray-800 hover:bg-gray-900 text-white text-sm px-3 rounded-md">Add</button>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-gray-600 uppercase mb-1">Use By</label>
+                <input
+                  value={fields.useBy}
+                  onChange={(e) => updateFields({ useBy: e.target.value })}
+                  placeholder="Leave blank to write by hand"
+                  className="w-full border border-gray-300 rounded-md px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-gray-600 uppercase mb-1">MRP</label>
+                <input
+                  value={fields.mrp}
+                  onChange={(e) => updateFields({ mrp: e.target.value })}
+                  className="w-full border border-gray-300 rounded-md px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+            </div>
+          </div>
+        )}
 
         <button onClick={handleGenerate} className="w-full bg-green-600 hover:bg-green-700 text-white font-semibold py-2.5 rounded-lg transition-colors shadow-sm">
           Generate PDF
@@ -120,23 +230,23 @@ export default function InstructionsPage() {
       </div>
 
       <div className="sticky top-8 flex-1 flex justify-center items-start overflow-auto p-2 bg-gray-50 rounded-xl border border-dashed border-gray-300">
-        <div
-          className="bg-white shadow-2xl relative select-none"
-          style={{ width: "4in", height: "6in" }}
-        >
-          {/* Top half: normal orientation */}
-          <div className="absolute inset-0" style={{ clipPath: "inset(0 0 50% 0)" }}>
+        <div className="bg-white shadow-2xl relative select-none" style={{ width: "4in", height: "6in" }}>
+          {isLabel ? (
             <InstructionLines lines={lines} />
-          </div>
-          {/* Bottom half: same content rotated 180° about the page centre */}
-          <div className="absolute inset-0" style={{ clipPath: "inset(0 0 50% 0)", transform: "rotate(180deg)" }}>
-            <InstructionLines lines={lines} />
-          </div>
-          {/* Cut line between the halves, matching the PDF */}
-          <div
-            className="absolute left-0 right-0 border-t border-dashed border-gray-500"
-            style={{ top: "50%" }}
-          />
+          ) : (
+            <>
+              {/* Top half: normal orientation */}
+              <div className="absolute inset-0" style={{ clipPath: "inset(0 0 50% 0)" }}>
+                <InstructionLines lines={lines} />
+              </div>
+              {/* Bottom half: same content rotated 180° about the page centre */}
+              <div className="absolute inset-0" style={{ clipPath: "inset(0 0 50% 0)", transform: "rotate(180deg)" }}>
+                <InstructionLines lines={lines} />
+              </div>
+              {/* Cut line between the halves, matching the PDF */}
+              <div className="absolute left-0 right-0 border-t border-dashed border-gray-500" style={{ top: "50%" }} />
+            </>
+          )}
         </div>
       </div>
     </main>

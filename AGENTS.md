@@ -29,10 +29,10 @@ A single-page Next.js app used by Golden Clove Spices to generate **4 in × 6 in
 | `app/page.tsx` | Client component: all form state, preset loading, barcode preview, PDF generate/save/print. |
 | `app/layout.tsx` | Root layout; Geist fonts; page metadata ("Generate Item Labels"). |
 | `app/globals.css` | Tailwind import and basic light/dark background variables. |
-| `app/instructions/page.tsx` | Client page `/instructions`: template selector, Generate/Save/Print buttons, and a rotated HTML preview of the instruction sheet. Linked from the landing page. |
+| `app/instructions/page.tsx` | Client page `/instructions`: grouped template selector (instruction sheets and product labels), editable label fields (Name, Ingredients chips, Use By, MRP), Generate/Save/Print buttons, and a rotated preview for sheets or a plain preview for labels. Linked from the landing page. |
 | `components/LabelPreview.tsx` | Client component: HTML/CSS mock of the 4×6 label shown on screen (`#printable-area`). Must mirror `lib/pdf.ts`. |
-| `lib/instructions.ts` | `INSTRUCTION_TEMPLATES` for instruction sheets: `title`, `fileName`, and `steps` (`lead` bold, `body`, optional italic `tip`, Hindi `hi` line, optional Hindi `tipHi`). |
-| `lib/instructionsPdf.ts` | `layoutInstructions` (auto-fits text to half a page), `groupByBaseline`, and `generateInstructionPdf` (4×6 PDF, top half upright, bottom half rotated 180°). Hindi lines are rasterized to PNG. |
+| `lib/instructions.ts` | `INSTRUCTION_TEMPLATES` for sheets: `title`, `fileName`, and `steps` (`lead` bold, `body`, optional italic `tip`, Hindi `hi` line, optional Hindi `tipHi`). Also `PRODUCT_LABEL_TEMPLATES` and `productLabelDefaults`. |
+| `lib/instructionsPdf.ts` | `layoutInstructions` and `layoutProductLabel`, `fitSteps`, `groupByBaseline`, `drawLines`, `generateInstructionPdf` (4×6 PDF, top half upright, bottom half rotated 180°, dashed cut line), and `generateProductLabelPdf` (full-page label). Hindi lines are rasterized to PNG. |
 | `public/fonts/NotoSansDevanagari-Regular.ttf` | Noto Sans Devanagari (OFL). Used for Hindi preview text and for canvas measurement and rasterization. Loaded by the `NotoDevanagari` `@font-face` in `app/globals.css`. |
 | `lib/pdf.ts` | `generateLabelPdf(...)`: draws the real label with jsPDF and returns the `jsPDF` doc. Browser-only (uses `document`). |
 | `lib/layout.ts` | Shared constants: `PAGE`, `STATIC_TEXT`, `SECTIONS` (Y positions in inches), `CATALOG_COLUMNS` (product catalog groups). Source of truth for label geometry and fixed copy. |
@@ -116,6 +116,18 @@ Drawing order: header → brand → rule → company info → item name → ingr
 - When changing the Hindi font, update both `globals.css` and `public/fonts/`. The preview, canvas measurement, and rasterization all depend on the same file.
 - To add a sheet, append an entry to `INSTRUCTION_TEMPLATES` in `lib/instructions.ts`. The selector and PDF pick it up automatically.
 - The preview groups words by baseline and renders each line as one no-wrap element, so spacing follows the browser font. Line breaks match the PDF, but glyph widths may differ slightly.
+- `groupByBaseline` also starts a new row when the horizontal gap between words is at least `ROW_GAP_BREAK` (0.25 in). This keeps right-aligned footer items on their own row. Row keys in the preview must include `x`, because two rows can share a baseline.
+- `fitSteps` is the shared step layout used by both sheets and labels. It tries the scales in `SCALES` and keeps the first that fits within the given limit, or the smallest.
+
+## Product Labels (`/instructions`, full page)
+
+- The page's dropdown has two groups. "Instruction sheets" are half-page two-pack sheets. "Product labels" are full-page 4 × 6 in labels: `PRODUCT_LABEL_TEMPLATES` in `lib/instructions.ts` ("Multigrain" and "Multigrain with Soyabean").
+- Each label has `presetId` (a `PRODUCT_PRESETS` entry in `lib/productsData.ts`) and `instructionId` (the steps reused from `INSTRUCTION_TEMPLATES`, currently `soft-multigrain-rotis`).
+- `productLabelDefaults` fills Name, Ingredients, and MRP from the preset. `useBy` starts empty. All four are editable in the page's form. Edit the preset to change the defaults.
+- Label layout (`layoutProductLabel` in `lib/instructionsPdf.ts`): Name (bold 16 pt) at the top, then Ingredients (label bold 9 pt), then the instruction steps via `fitSteps` between them and the footer. The footer is on the bottom line: "Use By:" at the left and "MRP:" right-aligned, both 11 pt. An empty Use By draws `____________` so it can be written by hand.
+- Labels are not mirrored and have no cut line. `generateProductLabelPdf` and the preview use one layer. Sheets keep the two-layer rotated layout.
+- Shared drawing: `drawLines(doc, lines, rotated)` draws English as vector text and Hindi rows as rasterized PNGs. Both sheets and labels use it.
+- The preview and PDF both come from `layoutProductLabel`, so editing a field re-runs layout. `pdfDoc` is cleared on every edit so a stale PDF is never printed.
 
 ## Barcode Preview (`app/page.tsx`)
 
