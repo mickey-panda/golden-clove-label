@@ -1269,7 +1269,7 @@ export const PRODUCT_PRESETS: ProductPreset[] = [
   {
     id: "wheat-flour-1kg",
 
-    displayName: "Wheat Flour",
+    displayName: "Sharbati Wheat Flour",
 
     ingredients: ["Wheat"],
 
@@ -1285,7 +1285,7 @@ export const PRODUCT_PRESETS: ProductPreset[] = [
   {
     id: "wheat-flour-5kg",
 
-    displayName: "Wheat Flour (5KG)",
+    displayName: "Sharbati Wheat Flour (5KG)",
 
     ingredients: ["Wheat"],
 
